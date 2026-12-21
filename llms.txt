@@ -110,6 +110,7 @@ FIH is made by an independent developer from Cologne in Germany.
 - [FIH on YouTube](https://www.youtube.com/@fihgame)
 - [Imprint](https://fihgame.com/imprint/)
 - [Privacy](https://fihgame.com/privacy/)
+- [Health warnings of the game](https://fihgame.com/health/)
 
 ## Optional
 
