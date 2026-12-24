@@ -1,5 +1,6 @@
-/* FIH website: the sea gets deeper with the page (the game's ten depth zones), bubbles rise,
-   things come in when you reach them, the trailer plays, the pictures open big.
+/* FIH website: the page is a dive (every part has its own water and depth), the scenes of the game
+   run while they are in sight, the water's light net moves on every frame and panel, bubbles rise,
+   the trailer plays, the game's windows open big.
    No cookies, no tracking, nothing loaded from other servers. */
 (function () {
   "use strict";
@@ -9,36 +10,44 @@
   var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   root.classList.add("js");
 
-  /* ---- the sea: colour, light and the depth gauge ---- */
-  var zones = data.zones.map(function (z) { return { name: z.name, water: rgb(z.water) }; });
+  /* ---- the sea: every part of the page brings its water and its depth (build.py, WATER); where
+     two parts meet the colour goes over within half a window, and the depth runs on from one to
+     the next ---- */
   var gauge = document.querySelector(".gauge");
   var gNum = gauge && gauge.querySelector(".gauge__num");
   var gZone = gauge && gauge.querySelector(".gauge__zone");
   var isHome = document.body.classList.contains("home");
-  var layers = document.querySelectorAll(".sea__zone");   // a soft picture of every zone, the deeper ones on top
+  var parts = Array.prototype.map.call(document.querySelectorAll("main [data-water]"), function (el) {
+    return { el: el, water: rgb(el.dataset.water), depth: +el.dataset.depth };
+  });
+  var netLight = 1;        // (how much sun is left down here: the light nets fade with it)
   var queued = false;
 
   function rgb(hex) { var n = parseInt(hex.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
-  function mix(a, b, t) { return "rgb(" + a.map(function (v, i) { return Math.round(v + (b[i] - v) * t); }).join(",") + ")"; }
+  function mix(a, b, t) { return a.map(function (v, i) { return v + (b[i] - v) * t; }); }
 
   function sea() {
     queued = false;
-    if (!zones.length) return;
-    var max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-    var p = isHome ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
-    var n = zones.length;
-    var f = Math.min(n - 1, Math.max(0, p * n - 0.5));       // every zone has its own stretch of the page
-    var i = Math.min(n - 2, Math.floor(f)), t = f - i;
-    t = Math.min(1, Math.max(0, (t - 0.3) / 0.4)); t = t * t * (3 - 2 * t);   // a zone keeps its colour, then turns quickly
-    root.style.setProperty("--water", mix(zones[i].water, zones[i + 1].water, t));
-    for (var k = 0; k < layers.length; k++) layers[k].style.opacity = k <= i ? 1 : k === i + 1 ? t.toFixed(3) : 0;
-    root.style.setProperty("--light", Math.max(0, 1 - p * 1.25).toFixed(3));
     document.body.classList.toggle("scrolled", window.scrollY > 60);
+    if (!parts.length) return;
+    var vh = window.innerHeight, line = vh * 0.55, w = parts[0].water, d = parts[0].depth, lastMid = null, lastDepth = 0;
+    for (var k = 0; k < parts.length; k++) {
+      var r = parts[k].el.getBoundingClientRect(), mid = (r.top + r.bottom) / 2;
+      if (k) {
+        var t = Math.min(1, Math.max(0, (line - r.top) / (vh * 0.5) + 0.5));
+        if (t > 0) w = mix(w, parts[k].water, t * t * (3 - 2 * t));
+        if (line >= lastMid) { t = Math.min(1, Math.max(0, ((line - lastMid) / Math.max(1, mid - lastMid) - 0.3) / 0.5)); d = lastDepth + (parts[k].depth - lastDepth) * t * t * (3 - 2 * t); }
+      }
+      lastMid = mid; lastDepth = parts[k].depth;
+    }
+    root.style.setProperty("--water", "rgb(" + w.map(Math.round).join(",") + ")");
+    netLight = Math.max(0.3, 1 - d / 400 * 0.75);
+    root.style.setProperty("--light", Math.max(0, 1 - d / 220).toFixed(3));
     if (gauge && isHome) {
-      var depth = Math.max(1, Math.round(p * 400));          // the game has 400 depths, 40 a zone
+      var depth = Math.max(1, Math.round(d));          // the game's first 400 depths, 40 a zone
       gNum.textContent = depth;
-      gZone.textContent = zones[Math.min(n - 1, Math.floor((depth - 1) / 40))].name;
-      gauge.classList.toggle("on", window.scrollY > window.innerHeight * 0.55);
+      gZone.textContent = data.zones[Math.min(data.zones.length - 1, Math.floor((depth - 1) / 40))].name;
+      gauge.classList.toggle("on", window.scrollY > vh * 0.55);
     }
   }
   function queue() { if (!queued) { queued = true; requestAnimationFrame(sea); } }
@@ -93,6 +102,167 @@
     loopPic.addEventListener("load", function () { loopPic.classList.add("on"); }, { once: true });
     loopPic.src = data.hero + (cut === "wide" ? "wide_s" : cut) + ".webp?v=" + data.v;
   }
+
+  /* ---- the scenes of the game: the still stands there from the start, the film is fetched when
+     its part comes near and runs only while it is in sight. AV1 where the browser plays it, H.264
+     elsewhere, the upright cut on a phone; with reduced motion or a data saver only the stills ---- */
+  var films = Array.prototype.slice.call(document.querySelectorAll(".film"));
+  if (films.length && !calm && !saver && "IntersectionObserver" in window) {
+    var av1 = !touch && vid.canPlayType('video/mp4; codecs="av01.0.08M.10"') === "probably";
+    var filmOf = function (el) {
+      var v = document.createElement("video");
+      v.muted = v.defaultMuted = v.loop = v.playsInline = true;
+      ["muted", "playsinline", "loop", "disablepictureinpicture"].forEach(function (a) { v.setAttribute(a, ""); });
+      v.setAttribute("aria-hidden", "true");
+      v.tabIndex = -1;
+      v.preload = "auto";
+      v.addEventListener("playing", function () { v.classList.add("on"); }, { once: true });
+      v.src = el.dataset.film + (tall ? "_tall" : av1 ? "_av1" : "") + ".mp4?v=" + data.v;
+      el.appendChild(v);
+      return v;
+    };
+    var near = new IntersectionObserver(function (es) {
+      es.forEach(function (e) { if (e.isIntersecting) { near.unobserve(e.target); filmOf(e.target); inSightNow.observe(e.target); } });
+    }, { rootMargin: "90% 0px" });
+    var inSightNow = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        var v = e.target.querySelector("video");
+        if (e.isIntersecting) { var p = v.play(); if (p && p.catch) p.catch(function () {}); } else v.pause();
+      });
+    });
+    films.forEach(function (el) { near.observe(el); });
+  }
+
+  /* ---- one answer at a time, also where the browser does not do it by itself (details name) ---- */
+  var asks = Array.prototype.slice.call(document.querySelectorAll(".faq__item"));
+  asks.forEach(function (d) {
+    d.addEventListener("toggle", function () { if (d.open) asks.forEach(function (o) { if (o !== d) o.open = false; }); });
+  });
+
+  /* ---- the game's windows: the one under the mouse opens (style.css, .wins) ---- */
+  var wins = Array.prototype.slice.call(document.querySelectorAll(".win"));
+  wins.forEach(function (a) {
+    var open = function () { wins.forEach(function (x) { x.classList.toggle("on", x === a); }); };
+    a.addEventListener("mouseenter", open);
+    a.addEventListener("focus", open);
+  });
+
+  /* ---- the water's light net on the frames and panels, as in the game (owner, 2026-12-24): the
+     game's own formula (fih/assets/shaders/caustics.gdshaderinc and ui_caustics.gdshaderinc, the
+     same numbers), flat on the screen, so it runs on from one panel to the next. A framed panel
+     ([data-net="bar" | "panel" | "shot"]) lets it through the frame's own light picture (ui/
+     <name>_light.webp, drawn by the game: the linen, the upper half of the top and the bottom rail,
+     never the corals); a bare linen panel ([data-net="linen"]) takes it white. It fades with the
+     light of the depth. 30 pictures a second (20 on a phone), only for what is in sight; with reduced motion one
+     still picture; without WebGL 2 the panels stay as they are. ---- */
+  var NET = { max: 2.38, linen: 0.42, cell: 150, sharp: 12, speed: 0.3, fps: 30 };
+  var netEls = Array.prototype.slice.call(document.querySelectorAll("[data-net]"));
+  (function () {
+    if (!netEls.length || !data.ui) return;
+    var glc = document.createElement("canvas");
+    var gl = glc.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: "low-power" });
+    if (!gl) return;
+    var VS = "#version 300 es\nin vec2 a;void main(){gl_Position=vec4(a,0.,1.);}";
+    var FS = "#version 300 es\nprecision highp float;precision highp int;out vec4 o;uniform vec2 org;uniform float h,t,cell,sharp,k,px;" +
+      "uint mx(uint h){h^=h>>15u;h*=0x2c1b3c6du;h^=h>>12u;h*=0x297a2d39u;h^=h>>15u;return h;}" +
+      "uint lu(vec2 p){uvec2 u=uvec2(ivec2(floor(p*16.+.5)));return mx((u.x*0x27d4eb2du)^(u.y*0x165667b1u+0x9e3779b9u));}" +
+      "float h1(vec2 p){return float(lu(p)>>8u)*(1./16777216.);}" +
+      "vec2 h2(vec2 p){uint h=lu(p);return vec2(float(h>>16u),float(h&0xffffu))*(1./65536.);}" +
+      "float ns(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),u.x),mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),u.x),u.y);}" +
+      "float ly(vec2 p,float t){vec2 n=floor(p),f=fract(p);float a=64.,b=64.;for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){vec2 g=vec2(float(i),float(j));" +
+      "vec2 r=g+.5+.42*sin(t+6.2831*h2(n+g))-f;float d=dot(r,r);b=min(b,max(a,d));a=min(a,d);}float d=sqrt(b)-sqrt(a);return exp(-d*sharp)*.85+exp(-d*sharp*.27)*.15;}" +
+      "void main(){vec2 q=(vec2(gl_FragCoord.x,h-gl_FragCoord.y)*px+org)/cell,p=q;vec2 w=vec2(ns(p*.45+vec2(t*.05,1.7)),ns(p*.45+vec2(4.3,-t*.05)))-.5;p+=w*1.1;" +
+      "float a=ly(p,t),b=ly(p*1.37+vec2(3.1,1.7),t*1.21+2.);float c=(a*.55+b*.45+a*b*1.4)*(.45+.55*ns(q*.35+vec2(t*.06,-t*.04)));o=vec4(min(1.,c*k));}";
+    var part = function (type, src) { var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+    var prog = gl.createProgram();
+    gl.attachShader(prog, part(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, part(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+    gl.useProgram(prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    var loc = gl.getAttribLocation(prog, "a");
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    var U = {};
+    ["org", "h", "t", "cell", "sharp", "k", "px"].forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
+    var ART = { bar: "wood_bar", panel: "wood_panel", tall: "wood_tall", shot: "frame_shot", shot_s: "frame_shot_s" }, pics = {};
+    var art = function (name) {        // (a frame's light picture, once for all panels that need it)
+      if (!pics[name]) { pics[name] = new Image(); pics[name].onload = function () { nets.forEach(function (n) { n.w = 0; }); still(); }; pics[name].src = data.ui + ART[name] + "_light.webp?v=" + data.v; }
+      return pics[name];
+    };
+    var nets = netEls.map(function (el) {
+      var c = document.createElement("canvas"), n = { el: el, kind: el.dataset.net, c: c, x: c.getContext("2d"), on: true, w: 0, h: 0, mask: null };
+      c.className = "net"; c.setAttribute("aria-hidden", "true");
+      if (n.kind === "linen") {        // (a tall panel: the picture is as big as the window and stays in it)
+        var hold = document.createElement("div"); hold.className = "nethold"; hold.setAttribute("aria-hidden", "true");
+        hold.appendChild(c); el.insertBefore(hold, el.firstChild);
+      } else el.appendChild(c);
+      return n;
+    });
+    function lay(n, w, h) {            // the frame's light picture laid out as the frame itself is (style.css, .wood)
+      n.c.width = w; n.c.height = h; n.w = w; n.h = h; n.mask = null;
+      if (n.kind === "linen") return;
+      var name = n.kind === "shot" && window.innerWidth <= 600 ? "shot_s" :
+        n.el.classList.contains("wood--tall") && window.innerWidth <= 600 ? "tall" : n.kind, im = art(name);
+      if (!im.complete || !im.naturalWidth) { n.w = 0; return; }
+      var m = document.createElement("canvas"), x = m.getContext("2d");
+      m.width = w; m.height = h;
+      var wk = parseFloat(getComputedStyle(n.el).getPropertyValue("--wk")) || 1, iw = im.naturalWidth, ih = im.naturalHeight;
+      if (n.kind === "shot") x.drawImage(im, 0, 0, w, h);
+      else if (n.kind === "bar") {
+        var hw = Math.ceil(w / 2), s = hw / wk;
+        x.drawImage(im, 0, 0, s, ih, 0, 0, hw, h);
+        x.drawImage(im, iw - (w - hw) / wk, 0, (w - hw) / wk, ih, hw, 0, w - hw, h);
+      } else {
+        // (corner by corner, each a quarter of the panel; as in the frame, a quarter may be as big as the whole picture)
+        var cw = Math.ceil(w / 2), ch = Math.ceil(h / 2);
+        [[0, 0], [1, 0], [0, 1], [1, 1]].forEach(function (q) {
+          var dw = q[0] ? w - cw : cw, dh = q[1] ? h - ch : ch, sw = Math.min(dw / wk, iw), sh = Math.min(dh / wk, ih), tw = sw * wk, th = sh * wk;
+          var sx = q[0] ? iw - sw : 0, sy = q[1] ? ih - sh : 0, dx = q[0] ? w - tw : 0, dy = q[1] ? h - th : 0;
+          x.drawImage(im, sx, sy, sw, sh, dx, dy, tw, th);
+        });
+      }
+      n.mask = m;
+    }
+    function draw(n, t) {
+      var r = n.c.getBoundingClientRect(), w = Math.round(n.c.offsetWidth), h = Math.round(n.c.offsetHeight);
+      if (!w || !h) return;
+      if (w !== n.w || h !== n.h) { lay(n, w, h); if (!n.w) return; }
+      var s = touch || w * h > 500000 ? 2 : 1;       // (a big panel, and all on a phone, at half the size: the lines are soft)
+      var gw = Math.ceil(w / s), gh = Math.ceil(h / s);
+      if (glc.width < gw) glc.width = gw;
+      if (glc.height < gh) glc.height = gh;
+      gl.viewport(0, 0, gw, gh);
+      gl.uniform2f(U.org, r.left, r.top); gl.uniform1f(U.h, gh); gl.uniform1f(U.px, s); gl.uniform1f(U.t, t);
+      gl.uniform1f(U.cell, NET.cell); gl.uniform1f(U.sharp, NET.sharp);
+      gl.uniform1f(U.k, netLight * (n.mask ? 1 / NET.max : NET.linen));
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      var x = n.x;
+      x.globalCompositeOperation = "copy";
+      if (n.mask) { x.drawImage(n.mask, 0, 0); x.globalCompositeOperation = "destination-in"; }
+      x.drawImage(glc, 0, glc.height - gh, gw, gh, 0, 0, w, h);
+    }
+    var t0 = 40 + Math.random() * 60, last = 0, running = false;
+    function still() { if (calm) nets.forEach(function (n) { draw(n, 40); }); }
+    function step(now) {
+      if (document.hidden || !nets.some(function (n) { return n.on; })) { running = false; return; }
+      requestAnimationFrame(step);
+      if (now - last < 1000 / (touch ? 20 : NET.fps) - 4) return;
+      last = now;
+      for (var i = 0; i < nets.length; i++) if (nets[i].on) draw(nets[i], t0 + now / 1000 * NET.speed);
+    }
+    function go() { if (!running && !calm) { running = true; requestAnimationFrame(step); } }
+    if (calm) { still(); window.addEventListener("resize", still); return; }
+    if ("IntersectionObserver" in window) {
+      var seen = new IntersectionObserver(function (es) {
+        es.forEach(function (e) { nets.forEach(function (n) { if (n.el === e.target) n.on = e.isIntersecting; }); });
+        go();
+      }, { rootMargin: "60px" });
+      nets.forEach(function (n) { n.on = false; seen.observe(n.el); });
+    }
+    document.addEventListener("visibilitychange", go);
+    go();
+  })();
 
   /* ---- the paper Reef Emperor talks: when he is reached his text runs in letter by letter (the
      game's timing: 55 letters a second, a stop after a comma or a full stop) while his mouth opens
@@ -351,7 +521,7 @@
     };
     var dropYT = function () {
       if (frame) { frame.remove(); frame = null; }
-      holder.classList.remove("is-yt");
+      holder.classList.remove("is-yt", "is-asking");
       if (ytBox) ytBox.hidden = true;
     };
     var autoDone = false, inView = false;
@@ -387,8 +557,9 @@
         autoDone = true;
         dropYT();
         video.pause();
-        holder.classList.add("is-playing");
+        holder.classList.add("is-playing", "is-asking");
         ytBox.hidden = false;
+        if (calm) window.dispatchEvent(new Event("resize"));      // (its still light net is drawn now that it shows)
         ytBox.querySelector('[data-yt="load"]').focus({ preventScroll: true });
         return;
       }
@@ -436,7 +607,7 @@
   }
 
   /* ---- the pictures, big ---- */
-  var links = Array.prototype.slice.call(document.querySelectorAll(".gallery__item"));
+  var links = Array.prototype.slice.call(document.querySelectorAll(".win"));
   if (links.length && window.HTMLDialogElement) {
     var dlg = document.createElement("dialog");
     dlg.className = "lightbox";
